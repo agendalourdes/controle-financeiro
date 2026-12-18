@@ -54,13 +54,14 @@ nav button.on{color:#140c03;background:#fbf0d3;font-weight:700}
 dialog{border:1px solid var(--line);border-radius:24px;padding:20px;width:min(92vw,440px);background:var(--card);color:var(--brown)}
 dialog::backdrop{background:rgba(60,40,15,.45)}
 label{display:block;font-size:13px;color:var(--muted);margin:12px 0 4px}
-input,select{width:100%;padding:12px;border:1px solid var(--line);border-radius:14px;font-size:16px;background:#fff;color:var(--brown)}
+input,select,textarea{width:100%;padding:12px;border:1px solid var(--line);border-radius:14px;font-size:16px;background:#fff;color:var(--brown)}
 .row{display:flex;gap:10px}.row>*{flex:1}
 .btn{width:100%;margin-top:18px;padding:14px;border:0;border-radius:16px;background:linear-gradient(180deg,var(--honey2),var(--honey));color:#fff;font-size:16px;font-weight:700}
 .btn.ghost{background:#fbf0d3;color:#4a3205}
 .check{display:flex;align-items:center;gap:8px;margin-top:14px;font-size:14px}
 .check input{width:auto}
 .hidden{display:none}
+.note{display:block;margin-top:6px;font-size:13px;line-height:1.5;color:#4a3205;background:#fbf0d3;border:1px dashed #ecd9a8;border-radius:10px;padding:6px 9px;white-space:pre-wrap;overflow-wrap:anywhere}
 </style>
 </head>
 <body>
@@ -139,13 +140,13 @@ function render(){
     <button class="pill ${b.paid?'done':''}" onclick="toggleBill('${b.id}')">${b.paid?'✓ Paga':'Paguei'}</button></div>`).join('')
     :'<div class="empty">Nenhuma conta neste mês.</div>')}
    ${sect('💳 Parcelas deste mês','parceladas',insts.length?insts.map(i=>`
-    <div class="item"><div class="info"><b>${esc(i.name)}</b><small>parcela ${i.parcel} de ${i.total} • faltam ${Math.max(0,i.total-i.paidCount)}</small></div>
+    <div class="item"><div class="info"><b>${esc(i.name)}</b><small>parcela ${i.parcel} de ${i.total} • faltam ${Math.max(0,i.total-i.paidCount)}</small>${i.note?`<span class="note">📝 ${esc(i.note)}</span>`:''}</div>
     <span class="val">${fmt(i.value)}</span>
     ${i.paid?'<span class="pill done">✓ Paga</span>':`<button class="pill" onclick="payInst('${i.id}')">Paguei</button>`}</div>`).join('')
     :'<div class="empty">Nenhuma parcela vence neste mês.</div>')}
    ${sect('🛒 Dia a dia','diaadia',mov.length?mov.map(m=>`
-    <div class="item"><div class="info"><b>${esc(m.name)}</b><small>${m.date.split('-').reverse().join('/')}${m.category?' • '+esc(m.category):''}</small></div>
-    <span class="val ${m.type==='in'?'pos':'neg'}">${m.type==='in'?'+':'−'} ${fmt(m.value)}</span></div>`).join('')
+    <div class="item"><div class="info"><b>${esc(m.name)}</b><small>${m.date.split('-').reverse().join('/')}${m.category?' • '+esc(m.category):''}${m.type==='neutral'?' • não conta na sobra':''}</small></div>
+    <span class="val ${m.type==='in'?'pos':m.type==='neutral'?'':'neg'}">${m.type==='in'?'+':m.type==='neutral'?'⇄':'−'} ${fmt(m.value)}</span></div>`).join('')
     :'<div class="empty">Nenhum gasto ou recebimento neste mês ainda.</div>')}
    ${sect('🐷 Caixinha','caixinha',`<div class="item" style="border-bottom:0"><div class="info"><b>${fmt(state.savings.balance)} guardados</b><small>${state.savings.goal?'meta de '+fmt(state.savings.goal):'sem meta definida ainda'}</small>
     ${state.savings.goal?`<div class="bar"><i style="width:${Math.min(100,state.savings.balance/state.savings.goal*100)}%"></i></div>`:''}</div></div>`)}`;
@@ -162,7 +163,7 @@ function render(){
  if(tab==='parceladas'){
   const insts=installmentsOfMonth();
   app.innerHTML=`<div class="card"><h2>Parcelas deste mês</h2>${insts.length?insts.map(i=>`
-   <div class="item inst"><div class="inst-top"><div class="info"><b>${esc(i.name)}</b><small>Parcela ${i.parcel} de ${i.total}</small><small>${i.paidCount} pagas • faltam ${Math.max(0,i.total-i.paidCount)} (${fmt(Math.max(0,i.total-i.paidCount)*i.value)})</small></div>
+   <div class="item inst"><div class="inst-top"><div class="info"><b>${esc(i.name)}</b><small>Parcela ${i.parcel} de ${i.total}</small><small>${i.paidCount} pagas • faltam ${Math.max(0,i.total-i.paidCount)} (${fmt(Math.max(0,i.total-i.paidCount)*i.value)})</small>${i.note?`<span class="note">📝 ${esc(i.note)}</span>`:''}</div>
    <span class="val">${fmt(i.value)}<small style="font-weight:600;color:var(--muted)">/mês</small></span></div>
    <div class="bar"><i style="width:${i.total?i.paidCount/i.total*100:0}%"></i></div>
    <div class="inst-actions">${i.paid?'<span class="pill done">✓ Paga</span>':`<button class="pill" onclick="payInst('${i.id}')">Paguei a parcela</button>`}
@@ -173,8 +174,8 @@ function render(){
  if(tab==='diaadia'){
   const k=curKey(),mov=state.movements.filter(m=>m.date.slice(0,7)===k).sort((a,b)=>b.date.localeCompare(a.date));
   app.innerHTML=`<div class="card"><h2>Gastos e recebimentos</h2>${mov.length?mov.map(m=>`
-   <div class="item"><div class="info"><b>${esc(m.name)}</b><small>${m.date.split('-').reverse().join('/')}${m.category?' • '+esc(m.category):''}</small></div>
-   <span class="val ${m.type==='in'?'pos':'neg'}">${m.type==='in'?'+':'−'} ${fmt(m.value)}</span>
+   <div class="item"><div class="info"><b>${esc(m.name)}</b><small>${m.date.split('-').reverse().join('/')}${m.category?' • '+esc(m.category):''}${m.type==='neutral'?' • não conta na sobra':''}</small></div>
+   <span class="val ${m.type==='in'?'pos':m.type==='neutral'?'':'neg'}">${m.type==='in'?'+':m.type==='neutral'?'⇄':'−'} ${fmt(m.value)}</span>
    <button class="iconbtn" onclick="delItem('movements','${m.id}')">🗑</button></div>`).join('')
    :'<div class="empty">Nada lançado neste mês ainda.<br>Toque no + pra lançar um gasto ou recebimento.</div>'}</div>`;
  }
@@ -199,7 +200,8 @@ window.editInst=id=>{const i=state.installments.find(x=>x.id===id);openForm(`<h2
  <div class="row"><div><label>Total de parcelas</label><input name="total" type="number" min="1" value="${i.total}"></div>
  <div><label>Já paguei</label><input name="paidCount" type="number" min="0" value="${i.paidCount}"></div></div>
  <label>Mês da primeira parcela</label><input name="startMonth" type="month" value="${i.startMonth||curKey()}" required>
- <button class="btn">Salvar</button>`,fd=>{i.name=fd.get('name');i.value=parseFloat(fd.get('value'))||0;i.total=parseInt(fd.get('total'))||1;i.paidCount=Math.min(i.total,parseInt(fd.get('paidCount'))||0);i.startMonth=fd.get('startMonth')||curKey();});
+ <label>Observação (opcional)</label><textarea name="note" rows="2" placeholder="Ex.: 2 de 3 de R$ 103, 2 de 3 de R$ 130">${esc(i.note||'')}</textarea>
+ <button class="btn">Salvar</button>`,fd=>{i.name=fd.get('name');i.value=parseFloat(fd.get('value'))||0;i.total=parseInt(fd.get('total'))||1;i.paidCount=Math.min(i.total,parseInt(fd.get('paidCount'))||0);i.startMonth=fd.get('startMonth')||curKey();i.note=(fd.get('note')||'').trim();});
  $('#form').querySelector('[name=value]').value=i.value;};
 window.delItem=(kind,id)=>{if(!confirm('Excluir este item?'))return;state[kind]=state[kind].filter(x=>x.id!==id);save();render();};
 
@@ -221,13 +223,14 @@ $('#fab').onclick=()=>{
   <option value="inst" ${kind==='inst'?'selected':''}>Conta parcelada</option>
   <option value="out" ${kind==='mov'?'selected':''}>Gasto do dia a dia</option>
   <option value="in">Recebimento</option>
+  <option value="neutral">Transferência / devolução (não conta na sobra)</option>
   <option value="sav" ${kind==='sav'?'selected':''}>Guardar na caixinha</option></select>
   <label>Nome</label><input name="name" required>${moneyField()}
   <div id="extra"></div><button class="btn">Salvar</button>`,fd=>{
   const k=fd.get('kind'),name=fd.get('name'),value=parseFloat(fd.get('value'))||0,today=new Date().toISOString().slice(0,10);
   if(k==='bill')state.bills.push({id:uid(),name,value,dueDay:parseInt(fd.get('dueDay'))||10,repeat:!!fd.get('repeat'),month:curKey(),start:today,paidMonths:{}});
-  if(k==='inst')state.installments.push({id:uid(),name,value,total:parseInt(fd.get('total'))||1,paidCount:parseInt(fd.get('paidCount'))||0,startMonth:fd.get('startMonth')||curKey()});
-  if(k==='out'||k==='in')state.movements.push({id:uid(),name,value,type:k,date:fd.get('date')||today,category:fd.get('category')||''});
+  if(k==='inst')state.installments.push({id:uid(),name,value,total:parseInt(fd.get('total'))||1,paidCount:parseInt(fd.get('paidCount'))||0,startMonth:fd.get('startMonth')||curKey(),note:(fd.get('note')||'').trim()});
+  if(k==='out'||k==='in'||k==='neutral')state.movements.push({id:uid(),name,value,type:k,date:fd.get('date')||today,category:fd.get('category')||''});
   if(k==='sav'){state.savings.balance+=value;state.savings.history.push({id:uid(),type:'in',value,note:name,date:today});}
  });
  const sel=$('#kindSel'),extra=$('#extra');
@@ -236,8 +239,9 @@ $('#fab').onclick=()=>{
    <label class="check"><input type="checkbox" name="repeat" checked> Repetir todo mês</label>`
   :k==='inst'?`<div class="row"><div><label>Total de parcelas</label><input name="total" type="number" min="1" value="10"></div>
    <div><label>Já paguei</label><input name="paidCount" type="number" min="0" value="0"></div></div>
-   <label>Mês da primeira parcela</label><input name="startMonth" type="month" value="${curKey()}" required>`
-  :(k==='out'||k==='in')?`<label>Data</label><input name="date" type="date" value="${new Date().toISOString().slice(0,10)}">
+   <label>Mês da primeira parcela</label><input name="startMonth" type="month" value="${curKey()}" required>
+   <label>Observação (opcional)</label><textarea name="note" rows="2" placeholder="Ex.: 2 de 3 de R$ 103, 2 de 3 de R$ 130"></textarea>`
+  :(k==='out'||k==='in'||k==='neutral')?`<label>Data</label><input name="date" type="date" value="${new Date().toISOString().slice(0,10)}">
    <label>Categoria (opcional)</label><input name="category" placeholder="mercado, salário...">`:' ';};
  sel.onchange=paint;paint();
 };
