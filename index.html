@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#b4552d">
+<title>Controle Financeiro</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon.svg">
+<style>
+:root{--terra:#b4552d;--terra2:#cd6a3d;--off:#faf3ec;--card:#fffaf4;--brown:#4a2e1f;--muted:#8a6a58;--line:#ecdccf;--green:#4c7a4f;--red:#b23a2e}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--off);color:var(--brown);padding-bottom:96px}
+header{background:linear-gradient(135deg,var(--terra),var(--terra2));color:#fff;padding:22px 18px 26px;border-radius:0 0 26px 26px}
+header h1{margin:0;font-size:22px}
+header p{margin:4px 0 0;opacity:.9;font-size:14px}
+.monthnav{display:flex;align-items:center;gap:10px;margin-top:14px}
+.monthnav button{background:rgba(255,255,255,.22);color:#fff;border:0;width:36px;height:36px;border-radius:12px;font-size:18px}
+.monthnav strong{font-size:17px;text-transform:capitalize}
+main{padding:16px;max-width:560px;margin:0 auto}
+.card{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:16px;margin-bottom:14px;box-shadow:0 2px 10px rgba(74,46,31,.05)}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.stat{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:14px}
+.stat small{color:var(--muted);display:block;font-size:12px}
+.stat b{font-size:19px}
+.pos{color:var(--green)}.neg{color:var(--red)}
+h2{font-size:16px;margin:4px 0 12px}
+.item{display:flex;align-items:center;gap:10px;padding:11px 0;border-bottom:1px solid var(--line)}
+.item:last-child{border-bottom:0}
+.item .info{flex:1;min-width:0}
+.item .info b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.item .info small{color:var(--muted)}
+.item .val{font-weight:700;white-space:nowrap}
+.pill{border:0;border-radius:999px;padding:7px 12px;font-weight:600;font-size:13px;background:#f3e2d4;color:var(--terra)}
+.pill.done{background:#e2efe0;color:var(--green)}
+.iconbtn{background:none;border:0;color:var(--muted);font-size:17px;padding:4px}
+.empty{color:var(--muted);text-align:center;padding:18px 6px;font-size:14px}
+.bar{height:12px;background:#f0e0d2;border-radius:99px;overflow:hidden;margin:8px 0}
+.bar i{display:block;height:100%;background:var(--terra);border-radius:99px}
+nav{position:fixed;left:0;right:0;bottom:0;background:var(--card);border-top:1px solid var(--line);display:flex;padding:8px 4px calc(8px + env(safe-area-inset-bottom));z-index:5}
+nav button{flex:1;background:none;border:0;color:var(--muted);font-size:11px;padding:6px 0;border-radius:14px}
+nav button span{display:block;font-size:20px}
+nav button.on{color:var(--terra);background:#f7e7da;font-weight:700}
+.fab{position:fixed;right:18px;bottom:92px;width:58px;height:58px;border-radius:50%;border:0;background:var(--terra);color:#fff;font-size:30px;box-shadow:0 6px 18px rgba(180,85,45,.4);z-index:6}
+dialog{border:0;border-radius:24px;padding:20px;width:min(92vw,440px);background:var(--card);color:var(--brown)}
+dialog::backdrop{background:rgba(40,20,10,.45)}
+label{display:block;font-size:13px;color:var(--muted);margin:12px 0 4px}
+input,select{width:100%;padding:12px;border:1px solid var(--line);border-radius:14px;font-size:16px;background:#fff;color:var(--brown)}
+.row{display:flex;gap:10px}.row>*{flex:1}
+.btn{width:100%;margin-top:18px;padding:14px;border:0;border-radius:16px;background:var(--terra);color:#fff;font-size:16px;font-weight:700}
+.btn.ghost{background:#f3e2d4;color:var(--terra)}
+.check{display:flex;align-items:center;gap:8px;margin-top:14px;font-size:14px}
+.check input{width:auto}
+.hidden{display:none}
+</style>
+</head>
+<body>
+<header>
+  <h1>💰 Controle Financeiro</h1>
+  <p>Suas contas, gastos e caixinha num lugar só</p>
+  <div class="monthnav"><button id="prevM">‹</button><strong id="monthLabel"></strong><button id="nextM">›</button></div>
+</header>
+<main id="app"></main>
+<button class="fab" id="fab">+</button>
+<nav id="tabs"></nav>
+
+<dialog id="dlg"><form method="dialog" id="form"></form></dialog>
+<script src="config.js"></script>
+<script>
+const $=s=>document.querySelector(s);
+const fmt=v=>v.toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+let state=JSON.parse(localStorage.getItem('cf-state')||'null')||{bills:[],installments:[],movements:[],savings:{goal:0,balance:0,history:[]}};
+let tab='inicio', cursor=new Date(); cursor.setDate(1);
+const mk=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0');
+const curKey=()=>mk(cursor);
+function save(){localStorage.setItem('cf-state',JSON.stringify(state));syncUp();}
+async function syncUp(){const c=window.CF_CONFIG||{};if(!c.supabaseUrl||!c.supabaseAnonKey)return;
+ try{await fetch(c.supabaseUrl+'/rest/v1/controle_financeiro_state',{method:'POST',headers:{apikey:c.supabaseAnonKey,Authorization:'Bearer '+c.supabaseAnonKey,'Content-Type':'application/json',Prefer:'resolution=merge-duplicates'},body:JSON.stringify({id:1,data:state})});}catch(e){}}
+async function syncDown(){const c=window.CF_CONFIG||{};if(!c.supabaseUrl||!c.supabaseAnonKey)return;
+ try{const r=await fetch(c.supabaseUrl+'/rest/v1/controle_financeiro_state?id=eq.1&select=data',{headers:{apikey:c.supabaseAnonKey,Authorization:'Bearer '+c.supabaseAnonKey}});
+ const j=await r.json();if(j&&j[0]&&j[0].data){state=j[0].data;localStorage.setItem('cf-state',JSON.stringify(state));render();}}catch(e){}}
+
+function billsOfMonth(){const k=curKey();return state.bills.filter(b=>b.repeat?mk(new Date(b.start+'T12:00'))<=k:b.month===k)
+ .map(b=>({...b,paid:!!(b.paidMonths&&b.paidMonths[k])}));}
+function totals(){const k=curKey();
+ const mov=state.movements.filter(m=>m.date.slice(0,7)===k);
+ const entrou=mov.filter(m=>m.type==='in').reduce((s,m)=>s+m.value,0);
+ const saiuMov=mov.filter(m=>m.type==='out').reduce((s,m)=>s+m.value,0);
+ const bills=billsOfMonth();
+ const pagas=bills.filter(b=>b.paid).reduce((s,b)=>s+b.value,0);
+ const aPagar=bills.filter(b=>!b.paid).reduce((s,b)=>s+b.value,0)
+   +state.installments.filter(i=>i.paidCount<i.total).reduce((s,i)=>s+i.value,0);
+ const saiu=saiuMov+pagas;
+ return{entrou,saiu,aPagar,sobra:entrou-saiu-aPagar};}
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+function render(){
+ $('#monthLabel').textContent=cursor.toLocaleDateString('pt-BR',{month:'long',year:'numeric'});
+ const tabs=[['inicio','🏠','Início'],['contas','🧾','Contas'],['parceladas','💳','Parceladas'],['diaadia','🛒','Dia a dia'],['caixinha','🐷','Caixinha']];
+ $('#tabs').innerHTML=tabs.map(t=>`<button data-tab="${t[0]}" class="${tab===t[0]?'on':''}"><span>${t[1]}</span>${t[2]}</button>`).join('');
+ document.querySelectorAll('#tabs button').forEach(b=>b.onclick=()=>{tab=b.dataset.tab;render();});
+ const t=totals(),app=$('#app');
+ if(tab==='inicio'){
+  const prox=billsOfMonth().filter(b=>!b.paid).sort((a,b)=>a.dueDay-b.dueDay);
+  app.innerHTML=`<div class="grid">
+   <div class="stat"><small>Entrou</small><b class="pos">${fmt(t.entrou)}</b></div>
+   <div class="stat"><small>Saiu</small><b class="neg">${fmt(t.saiu)}</b></div>
+   <div class="stat"><small>Falta pagar</small><b>${fmt(t.aPagar)}</b></div>
+   <div class="stat"><small>Sobra prevista</small><b class="${t.sobra>=0?'pos':'neg'}">${fmt(t.sobra)}</b></div></div>
+   <div class="card" style="margin-top:14px"><h2>Próximos vencimentos</h2>
+   ${prox.length?prox.map(b=>`<div class="item"><div class="info"><b>${esc(b.name)}</b><small>vence dia ${b.dueDay}</small></div><span class="val">${fmt(b.value)}</span></div>`).join(''):'<div class="empty">Nenhuma conta pendente neste mês 🎉</div>'}
+   </div>
+   <div class="card"><h2>🐷 Caixinha</h2><b>${fmt(state.savings.balance)}</b> guardados${state.savings.goal?` de ${fmt(state.savings.goal)}`:''}
+   ${state.savings.goal?`<div class="bar"><i style="width:${Math.min(100,state.savings.balance/state.savings.goal*100)}%"></i></div>`:''}</div>`;
+ }
+ if(tab==='contas'){
+  const bs=billsOfMonth().sort((a,b)=>a.dueDay-b.dueDay);
+  app.innerHTML=`<div class="card"><h2>Contas do mês</h2>${bs.length?bs.map(b=>`
+   <div class="item"><div class="info"><b>${esc(b.name)}</b><small>vence dia ${b.dueDay}${b.repeat?' • todo mês':''}</small></div>
+   <span class="val">${fmt(b.value)}</span>
+   <button class="pill ${b.paid?'done':''}" onclick="toggleBill('${b.id}')">${b.paid?'✓ Paga':'Paguei'}</button>
+   <button class="iconbtn" onclick="delItem('bills','${b.id}')">🗑</button></div>`).join('')
+   :'<div class="empty">Nenhuma conta neste mês.<br>Toque no + pra lançar a primeira.</div>'}</div>`;
+ }
+ if(tab==='parceladas'){
+  app.innerHTML=`<div class="card"><h2>Contas parceladas</h2>${state.installments.length?state.installments.map(i=>`
+   <div class="item"><div class="info"><b>${esc(i.name)}</b><small>${i.paidCount} de ${i.total} pagas • faltam ${Math.max(0,i.total-i.paidCount)} (${fmt(Math.max(0,i.total-i.paidCount)*i.value)})</small>
+   <div class="bar"><i style="width:${i.total?i.paidCount/i.total*100:0}%"></i></div></div>
+   <span class="val">${fmt(i.value)}/mês</span>
+   ${i.paidCount<i.total?`<button class="pill" onclick="payInst('${i.id}')">Paguei a parcela</button>`:'<span class="pill done">✓ Quitada</span>'}
+   <button class="iconbtn" onclick="delItem('installments','${i.id}')">🗑</button></div>`).join('')
+   :'<div class="empty">Nenhuma compra parcelada.<br>Toque no + pra lançar.</div>'}</div>`;
+ }
+ if(tab==='diaadia'){
+  const k=curKey(),mov=state.movements.filter(m=>m.date.slice(0,7)===k).sort((a,b)=>b.date.localeCompare(a.date));
+  app.innerHTML=`<div class="card"><h2>Gastos e recebimentos</h2>${mov.length?mov.map(m=>`
+   <div class="item"><div class="info"><b>${esc(m.name)}</b><small>${m.date.split('-').reverse().join('/')}${m.category?' • '+esc(m.category):''}</small></div>
+   <span class="val ${m.type==='in'?'pos':'neg'}">${m.type==='in'?'+':'−'} ${fmt(m.value)}</span>
+   <button class="iconbtn" onclick="delItem('movements','${m.id}')">🗑</button></div>`).join('')
+   :'<div class="empty">Nada lançado neste mês ainda.<br>Toque no + pra lançar um gasto ou recebimento.</div>'}</div>`;
+ }
+ if(tab==='caixinha'){
+  const s=state.savings;
+  app.innerHTML=`<div class="card"><h2>🐷 Minha caixinha</h2>
+   <div class="stat" style="border:0;padding:0"><small>Guardado</small><b>${fmt(s.balance)}</b></div>
+   ${s.goal?`<div class="bar"><i style="width:${Math.min(100,s.balance/s.goal*100)}%"></i></div><small style="color:var(--muted)">Meta: ${fmt(s.goal)} (${Math.round(s.balance/s.goal*100)}%)</small>`:'<p style="color:var(--muted)">Sem meta ainda — defina uma pra acompanhar.</p>'}
+   <div class="row"><button class="btn" onclick="savingsForm('in')">Guardar</button><button class="btn ghost" onclick="savingsForm('out')">Tirar</button></div>
+   <button class="btn ghost" onclick="goalForm()">Definir meta</button></div>
+   <div class="card"><h2>Histórico</h2>${s.history.length?s.history.slice().reverse().map(h=>`
+   <div class="item"><div class="info"><b>${h.type==='in'?'Guardou':'Tirou'}${h.note?' • '+esc(h.note):''}</b><small>${h.date.split('-').reverse().join('/')}</small></div>
+   <span class="val ${h.type==='in'?'pos':'neg'}">${h.type==='in'?'+':'−'} ${fmt(h.value)}</span></div>`).join('')
+   :'<div class="empty">Nenhum movimento na caixinha ainda.</div>'}</div>`;
+ }
+}
+window.toggleBill=id=>{const b=state.bills.find(x=>x.id===id);b.paidMonths=b.paidMonths||{};
+ const k=curKey();b.paidMonths[k]=!b.paidMonths[k];save();render();};
+window.payInst=id=>{const i=state.installments.find(x=>x.id===id);if(i.paidCount<i.total)i.paidCount++;save();render();};
+window.delItem=(kind,id)=>{if(!confirm('Excluir este item?'))return;state[kind]=state[kind].filter(x=>x.id!==id);save();render();};
+
+function openForm(html,onSubmit){const f=$('#form');f.innerHTML=html;$('#dlg').showModal();
+ f.onsubmit=e=>{e.preventDefault();onSubmit(new FormData(f));$('#dlg').close();save();render();};}
+const moneyField=(n='value')=>`<label>Valor (R$)</label><input name="${n}" type="number" step="0.01" min="0" inputmode="decimal" required>`;
+window.savingsForm=type=>openForm(`<h2>${type==='in'?'Guardar na caixinha':'Tirar da caixinha'}</h2>${moneyField()}
+ <label>Observação (opcional)</label><input name="note">
+ <button class="btn">Confirmar</button>`,fd=>{const v=parseFloat(fd.get('value'))||0;
+ state.savings.balance+=type==='in'?v:-v;
+ state.savings.history.push({id:uid(),type,value:v,note:fd.get('note')||'',date:new Date().toISOString().slice(0,10)});});
+window.goalForm=()=>openForm(`<h2>Meta da caixinha</h2>${moneyField('goal')}<button class="btn">Salvar meta</button>`,
+ fd=>{state.savings.goal=parseFloat(fd.get('goal'))||0;});
+
+$('#fab').onclick=()=>{
+ const kind=tab==='contas'?'bill':tab==='parceladas'?'inst':tab==='caixinha'?'sav':'mov';
+ openForm(`<h2>Lançar</h2><label>O que é?</label><select name="kind" id="kindSel">
+  <option value="bill" ${kind==='bill'?'selected':''}>Conta a pagar</option>
+  <option value="inst" ${kind==='inst'?'selected':''}>Conta parcelada</option>
+  <option value="out" ${kind==='mov'?'selected':''}>Gasto do dia a dia</option>
+  <option value="in">Recebimento</option>
+  <option value="sav" ${kind==='sav'?'selected':''}>Guardar na caixinha</option></select>
+  <label>Nome</label><input name="name" required>${moneyField()}
+  <div id="extra"></div><button class="btn">Salvar</button>`,fd=>{
+  const k=fd.get('kind'),name=fd.get('name'),value=parseFloat(fd.get('value'))||0,today=new Date().toISOString().slice(0,10);
+  if(k==='bill')state.bills.push({id:uid(),name,value,dueDay:parseInt(fd.get('dueDay'))||10,repeat:!!fd.get('repeat'),month:curKey(),start:today,paidMonths:{}});
+  if(k==='inst')state.installments.push({id:uid(),name,value,total:parseInt(fd.get('total'))||1,paidCount:parseInt(fd.get('paidCount'))||0});
+  if(k==='out'||k==='in')state.movements.push({id:uid(),name,value,type:k,date:fd.get('date')||today,category:fd.get('category')||''});
+  if(k==='sav'){state.savings.balance+=value;state.savings.history.push({id:uid(),type:'in',value,note:name,date:today});}
+ });
+ const sel=$('#kindSel'),extra=$('#extra');
+ const paint=()=>{const k=sel.value;
+  extra.innerHTML=k==='bill'?`<label>Dia do vencimento</label><input name="dueDay" type="number" min="1" max="31" value="10">
+   <label class="check"><input type="checkbox" name="repeat" checked> Repetir todo mês</label>`
+  :k==='inst'?`<div class="row"><div><label>Total de parcelas</label><input name="total" type="number" min="1" value="10"></div>
+   <div><label>Já paguei</label><input name="paidCount" type="number" min="0" value="0"></div></div>`
+  :(k==='out'||k==='in')?`<label>Data</label><input name="date" type="date" value="${new Date().toISOString().slice(0,10)}">
+   <label>Categoria (opcional)</label><input name="category" placeholder="mercado, salário...">`:' ';};
+ sel.onchange=paint;paint();
+};
+$('#prevM').onclick=()=>{cursor.setMonth(cursor.getMonth()-1);render();};
+$('#nextM').onclick=()=>{cursor.setMonth(cursor.getMonth()+1);render();};
+render();syncDown();
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+</script>
+</body>
+</html>
