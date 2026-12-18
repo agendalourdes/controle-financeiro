@@ -75,12 +75,18 @@ let state=JSON.parse(localStorage.getItem('cf-state')||'null')||{bills:[],instal
 let tab='inicio', cursor=new Date(); cursor.setDate(1);
 const mk=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0');
 const curKey=()=>mk(cursor);
+const addMonths=(key,n)=>{const[y,m]=key.split('-').map(Number);const d=new Date(y,m-1+n,1);return mk(d);};
+const monthDiff=(a,b)=>{const[ay,am]=a.split('-').map(Number),[by,bm]=b.split('-').map(Number);return (by-ay)*12+(bm-am);};
+function migrate(){let changed=false;(state.installments||[]).forEach(i=>{if(!i.startMonth){const now=mk(new Date());i.startMonth=i.paidCount>0?addMonths(now,-(i.paidCount-1)):now;changed=true;}});if(changed)localStorage.setItem('cf-state',JSON.stringify(state));}
+migrate();
+function instDue(i,key){key=key||curKey();if(!i.startMonth)return null;const idx=monthDiff(i.startMonth,key);if(idx<0||idx>=i.total)return null;return{...i,parcel:idx+1,paid:idx<i.paidCount};}
+function installmentsOfMonth(){return state.installments.map(i=>instDue(i)).filter(Boolean);}
 function save(){localStorage.setItem('cf-state',JSON.stringify(state));syncUp();}
 async function syncUp(){const c=window.CF_CONFIG||{};if(!c.supabaseUrl||!c.supabaseAnonKey)return;
  try{await fetch(c.supabaseUrl+'/rest/v1/controle_financeiro_state',{method:'POST',headers:{apikey:c.supabaseAnonKey,Authorization:'Bearer '+c.supabaseAnonKey,'Content-Type':'application/json',Prefer:'resolution=merge-duplicates'},body:JSON.stringify({id:1,data:state})});}catch(e){}}
 async function syncDown(){const c=window.CF_CONFIG||{};if(!c.supabaseUrl||!c.supabaseAnonKey)return;
  try{const r=await fetch(c.supabaseUrl+'/rest/v1/controle_financeiro_state?id=eq.1&select=data',{headers:{apikey:c.supabaseAnonKey,Authorization:'Bearer '+c.supabaseAnonKey}});
- const j=await r.json();if(j&&j[0]&&j[0].data){state=j[0].data;localStorage.setItem('cf-state',JSON.stringify(state));render();}}catch(e){}}
+ const j=await r.json();if(j&&j[0]&&j[0].data){state=j[0].data;migrate();localStorage.setItem('cf-state',JSON.stringify(state));render();}}catch(e){}}
 
 function billsOfMonth(){const k=curKey();return state.bills.filter(b=>b.repeat?mk(new Date(b.start+'T12:00'))<=k:b.month===k)
  .map(b=>({...b,paid:!!(b.paidMonths&&b.paidMonths[k])}));}
@@ -90,9 +96,10 @@ function totals(){const k=curKey();
  const saiuMov=mov.filter(m=>m.type==='out').reduce((s,m)=>s+m.value,0);
  const bills=billsOfMonth();
  const pagas=bills.filter(b=>b.paid).reduce((s,b)=>s+b.value,0);
+ const insts=installmentsOfMonth();
  const aPagar=bills.filter(b=>!b.paid).reduce((s,b)=>s+b.value,0)
-   +state.installments.filter(i=>i.paidCount<i.total).reduce((s,i)=>s+i.value,0);
- const saiu=saiuMov+pagas;
+   +insts.filter(i=>!i.paid).reduce((s,i)=>s+i.value,0);
+ const saiu=saiuMov+pagas+insts.filter(i=>i.paid).reduce((s,i)=>s+i.value,0);
  return{entrou,saiu,aPagar,sobra:entrou-saiu-aPagar};}
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 
@@ -125,13 +132,15 @@ function render(){
    :'<div class="empty">Nenhuma conta neste mês.<br>Toque no + pra lançar a primeira.</div>'}</div>`;
  }
  if(tab==='parceladas'){
-  app.innerHTML=`<div class="card"><h2>Contas parceladas</h2>${state.installments.length?state.installments.map(i=>`
-   <div class="item"><div class="info"><b>${esc(i.name)}</b><small>${i.paidCount} de ${i.total} pagas • faltam ${Math.max(0,i.total-i.paidCount)} (${fmt(Math.max(0,i.total-i.paidCount)*i.value)})</small>
+  const insts=installmentsOfMonth();
+  app.innerHTML=`<div class="card"><h2>Parcelas deste mês</h2>${insts.length?insts.map(i=>`
+   <div class="item"><div class="info"><b>${esc(i.name)}</b><small>parcela ${i.parcel} de ${i.total} • ${i.paidCount} pagas • faltam ${Math.max(0,i.total-i.paidCount)} (${fmt(Math.max(0,i.total-i.paidCount)*i.value)})</small>
    <div class="bar"><i style="width:${i.total?i.paidCount/i.total*100:0}%"></i></div></div>
    <span class="val">${fmt(i.value)}/mês</span>
-   ${i.paidCount<i.total?`<button class="pill" onclick="payInst('${i.id}')">Paguei a parcela</button>`:'<span class="pill done">✓ Quitada</span>'}
+   ${i.paid?'<span class="pill done">✓ Paga</span>':`<button class="pill" onclick="payInst('${i.id}')">Paguei a parcela</button>`}
+   <button class="iconbtn" onclick="editInst('${i.id}')">✏️</button>
    <button class="iconbtn" onclick="delItem('installments','${i.id}')">🗑</button></div>`).join('')
-   :'<div class="empty">Nenhuma compra parcelada.<br>Toque no + pra lançar.</div>'}</div>`;
+   :'<div class="empty">Nenhuma parcela vence neste mês.</div>'}</div>`;
  }
  if(tab==='diaadia'){
   const k=curKey(),mov=state.movements.filter(m=>m.date.slice(0,7)===k).sort((a,b)=>b.date.localeCompare(a.date));
@@ -156,7 +165,13 @@ function render(){
 }
 window.toggleBill=id=>{const b=state.bills.find(x=>x.id===id);b.paidMonths=b.paidMonths||{};
  const k=curKey();b.paidMonths[k]=!b.paidMonths[k];save();render();};
-window.payInst=id=>{const i=state.installments.find(x=>x.id===id);if(i.paidCount<i.total)i.paidCount++;save();render();};
+window.payInst=id=>{const i=state.installments.find(x=>x.id===id);const d=instDue(i);if(d&&!d.paid)i.paidCount=Math.min(i.total,d.parcel);save();render();};
+window.editInst=id=>{const i=state.installments.find(x=>x.id===id);openForm(`<h2>Editar parcelada</h2><label>Nome</label><input name="name" value="${esc(i.name)}" required>${moneyField()}
+ <div class="row"><div><label>Total de parcelas</label><input name="total" type="number" min="1" value="${i.total}"></div>
+ <div><label>Já paguei</label><input name="paidCount" type="number" min="0" value="${i.paidCount}"></div></div>
+ <label>Mês da primeira parcela</label><input name="startMonth" type="month" value="${i.startMonth||curKey()}" required>
+ <button class="btn">Salvar</button>`,fd=>{i.name=fd.get('name');i.value=parseFloat(fd.get('value'))||0;i.total=parseInt(fd.get('total'))||1;i.paidCount=Math.min(i.total,parseInt(fd.get('paidCount'))||0);i.startMonth=fd.get('startMonth')||curKey();});
+ $('#form').querySelector('[name=value]').value=i.value;};
 window.delItem=(kind,id)=>{if(!confirm('Excluir este item?'))return;state[kind]=state[kind].filter(x=>x.id!==id);save();render();};
 
 function openForm(html,onSubmit){const f=$('#form');f.innerHTML=html;$('#dlg').showModal();
@@ -182,7 +197,7 @@ $('#fab').onclick=()=>{
   <div id="extra"></div><button class="btn">Salvar</button>`,fd=>{
   const k=fd.get('kind'),name=fd.get('name'),value=parseFloat(fd.get('value'))||0,today=new Date().toISOString().slice(0,10);
   if(k==='bill')state.bills.push({id:uid(),name,value,dueDay:parseInt(fd.get('dueDay'))||10,repeat:!!fd.get('repeat'),month:curKey(),start:today,paidMonths:{}});
-  if(k==='inst')state.installments.push({id:uid(),name,value,total:parseInt(fd.get('total'))||1,paidCount:parseInt(fd.get('paidCount'))||0});
+  if(k==='inst')state.installments.push({id:uid(),name,value,total:parseInt(fd.get('total'))||1,paidCount:parseInt(fd.get('paidCount'))||0,startMonth:fd.get('startMonth')||curKey()});
   if(k==='out'||k==='in')state.movements.push({id:uid(),name,value,type:k,date:fd.get('date')||today,category:fd.get('category')||''});
   if(k==='sav'){state.savings.balance+=value;state.savings.history.push({id:uid(),type:'in',value,note:name,date:today});}
  });
@@ -191,7 +206,8 @@ $('#fab').onclick=()=>{
   extra.innerHTML=k==='bill'?`<label>Dia do vencimento</label><input name="dueDay" type="number" min="1" max="31" value="10">
    <label class="check"><input type="checkbox" name="repeat" checked> Repetir todo mês</label>`
   :k==='inst'?`<div class="row"><div><label>Total de parcelas</label><input name="total" type="number" min="1" value="10"></div>
-   <div><label>Já paguei</label><input name="paidCount" type="number" min="0" value="0"></div></div>`
+   <div><label>Já paguei</label><input name="paidCount" type="number" min="0" value="0"></div></div>
+   <label>Mês da primeira parcela</label><input name="startMonth" type="month" value="${curKey()}" required>`
   :(k==='out'||k==='in')?`<label>Data</label><input name="date" type="date" value="${new Date().toISOString().slice(0,10)}">
    <label>Categoria (opcional)</label><input name="category" placeholder="mercado, salário...">`:' ';};
  sel.onchange=paint;paint();
