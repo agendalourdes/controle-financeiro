@@ -62,6 +62,8 @@ input,select,textarea{width:100%;padding:12px;border:1px solid var(--line);borde
 .check input{width:auto}
 .hidden{display:none}
 .note{display:block;margin-top:6px;font-size:13px;line-height:1.5;color:#4a3205;background:#fbf0d3;border:1px dashed #ecd9a8;border-radius:10px;padding:6px 9px;white-space:pre-wrap;overflow-wrap:anywhere}
+.notesum{margin-top:8px;font-size:13px;line-height:1.5;color:#4a3205;background:#fbf0d3;border:1px dashed #ecd9a8;border-radius:10px;padding:8px 10px}
+.notesum button{margin-left:6px}
 </style>
 </head>
 <body>
@@ -114,6 +116,56 @@ function totals(){const k=curKey();
  const saiu=saiuMov+pagas+insts.filter(i=>i.paid).reduce((s,i)=>s+i.value,0);
  return{entrou,saiu,aPagar,sobra:entrou-saiu-aPagar};}
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+// parse-note-start
+function parseMoneyBR(s){
+ if(s.includes(','))return parseFloat(s.replace(/\./g,'').replace(',','.'));
+ if(/^\d{1,3}(\.\d{3})+$/.test(s))return parseFloat(s.replace(/\./g,''));
+ return parseFloat(s);
+}
+// Lê os valores da observação da parcelada, ex.:
+// "2 de 3 de R$ 103, 2 de 3 de R$ 130" -> [103,130]
+// "2/3 103" -> [103] | "2 de 10 de 35" -> [35] | "R$ 103 + R$ 130" -> [103,130]
+// Os números das parcelas (2 de 3) não entram na soma.
+function parseNoteValues(note){
+ const amount='(\\d{1,3}(?:\\.\\d{3})+(?:,\\d{1,2})?|\\d+(?:,\\d{1,2})?|\\d+\\.\\d{1,2})';
+ const re=new RegExp('(?:(?<!\\d)\\d{1,3}\\s*(?:de|\\/)\\s*\\d{1,3}\\s*(?:de\\s+|:\\s*|-\\s*|=\\s*)?(?:R\\$\\s*)?'+amount+'(?!\\d)(?!\\s*(?:de|\\/)\\s*\\d)|R\\$\\s*'+amount+'(?!\\d))','gi');
+ const values=[];let m;
+ while((m=re.exec(String(note||'')))!==null){
+  const raw=m[1]||m[2];if(!raw)continue;
+  const v=parseMoneyBR(raw);if(isFinite(v)&&v>0)values.push(Math.round(v*100)/100);
+ }
+ return values;
+}
+// parse-note-end
+// Ao digitar a observação, soma os valores e preenche o valor da parcela.
+// Se ela editar o valor na mão, para de sobrescrever e oferece um botão pra usar a soma.
+function setupNoteSum(){
+ const note=$('#form [name=note]'),val=$('#form [name=value]');
+ if(!note||!val)return;
+ const hint=document.createElement('div');hint.className='notesum hidden';note.after(hint);
+ if(!val.dataset.manualBound){val.dataset.manualBound='1';
+  val.addEventListener('input',()=>{val.dataset.manualValue=val.value?'1':'';if(val._noteUpdate)val._noteUpdate(false);});}
+ const update=autoFill=>{
+  const values=parseNoteValues(note.value);
+  if(!values.length){hint.classList.add('hidden');hint.innerHTML='';return;}
+  const sum=Math.round(values.reduce((s,v)=>s+v,0)*100)/100;
+  const current=parseFloat(val.value)||0;
+  const matches=val.value!==''&&Math.abs(current-sum)<0.005;
+  const manual=val.dataset.manualValue==='1'&&!matches;
+  if(autoFill&&!manual){val.value=sum.toFixed(2);val.dataset.manualValue='';}
+  hint.classList.remove('hidden');
+  const detail=values.length>1?' ('+values.map(fmt).join(' + ')+')':'';
+  if(matches||(autoFill&&!manual)){
+   hint.innerHTML='🧮 Soma da observação: <b>'+fmt(sum)+'</b>'+detail+' — preenchido no valor da parcela ✓';
+  }else{
+   hint.innerHTML='🧮 Soma da observação: <b>'+fmt(sum)+'</b>'+detail+' <button type="button" class="pill">Usar soma no valor</button>';
+   hint.querySelector('button').onclick=()=>{val.value=sum.toFixed(2);val.dataset.manualValue='';update(false);};
+  }
+ };
+ val._noteUpdate=update;
+ note.addEventListener('input',()=>update(true));
+ update(false);
+}
 
 function render(){
  $('#monthLabel').textContent=cursor.toLocaleDateString('pt-BR',{month:'long',year:'numeric'});
@@ -202,7 +254,7 @@ window.editInst=id=>{const i=state.installments.find(x=>x.id===id);openForm(`<h2
  <label>Mês da primeira parcela</label><input name="startMonth" type="month" value="${i.startMonth||curKey()}" required>
  <label>Observação (opcional)</label><textarea name="note" rows="2" placeholder="Ex.: 2 de 3 de R$ 103, 2 de 3 de R$ 130">${esc(i.note||'')}</textarea>
  <button class="btn">Salvar</button>`,fd=>{i.name=fd.get('name');i.value=parseFloat(fd.get('value'))||0;i.total=parseInt(fd.get('total'))||1;i.paidCount=Math.min(i.total,parseInt(fd.get('paidCount'))||0);i.startMonth=fd.get('startMonth')||curKey();i.note=(fd.get('note')||'').trim();});
- $('#form').querySelector('[name=value]').value=i.value;};
+ $('#form').querySelector('[name=value]').value=i.value;setupNoteSum();};
 window.delItem=(kind,id)=>{if(!confirm('Excluir este item?'))return;state[kind]=state[kind].filter(x=>x.id!==id);save();render();};
 
 function openForm(html,onSubmit){const f=$('#form');f.innerHTML=html;$('#dlg').showModal();
@@ -242,7 +294,8 @@ $('#fab').onclick=()=>{
    <label>Mês da primeira parcela</label><input name="startMonth" type="month" value="${curKey()}" required>
    <label>Observação (opcional)</label><textarea name="note" rows="2" placeholder="Ex.: 2 de 3 de R$ 103, 2 de 3 de R$ 130"></textarea>`
   :(k==='out'||k==='in'||k==='neutral')?`<label>Data</label><input name="date" type="date" value="${new Date().toISOString().slice(0,10)}">
-   <label>Categoria (opcional)</label><input name="category" placeholder="mercado, salário...">`:' ';};
+   <label>Categoria (opcional)</label><input name="category" placeholder="mercado, salário...">`:' ';
+  if(k==='inst')setupNoteSum();};
  sel.onchange=paint;paint();
 };
 $('#prevM').onclick=()=>{cursor.setMonth(cursor.getMonth()-1);render();};
