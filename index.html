@@ -97,8 +97,11 @@ function totals(){const k=curKey();
  const bills=billsOfMonth();
  const pagas=bills.filter(b=>b.paid).reduce((s,b)=>s+b.value,0);
  const insts=installmentsOfMonth();
+ // Falta pagar = tudo que vence no mês selecionado e ainda não foi pago:
+ // contas do mês não pagas + parcelas que vencem neste mês e não foram pagas.
+ // Ao pagar, sai do Falta pagar e entra no Saiu.
  const aPagar=bills.filter(b=>!b.paid).reduce((s,b)=>s+b.value,0)
-   +insts.filter(i=>!i.paid).reduce((s,i)=>s+i.value,0);
+  +insts.filter(i=>!i.paid).reduce((s,i)=>s+i.value,0);
  const saiu=saiuMov+pagas+insts.filter(i=>i.paid).reduce((s,i)=>s+i.value,0);
  return{entrou,saiu,aPagar,sobra:entrou-saiu-aPagar};}
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -110,17 +113,34 @@ function render(){
  document.querySelectorAll('#tabs button').forEach(b=>b.onclick=()=>{tab=b.dataset.tab;render();});
  const t=totals(),app=$('#app');
  if(tab==='inicio'){
-  const prox=billsOfMonth().filter(b=>!b.paid).sort((a,b)=>a.dueDay-b.dueDay);
+  const k=curKey();
+  const bs=billsOfMonth().sort((a,b)=>a.dueDay-b.dueDay);
+  const insts=installmentsOfMonth();
+  const mov=state.movements.filter(m=>m.date.slice(0,7)===k).sort((a,b)=>b.date.localeCompare(a.date));
+  const pend=t.aPagar; // contas + parcelas vencendo no mês, ainda não pagas
+  const sect=(title,tabName,body)=>`<div class="card"><div style="display:flex;align-items:center;justify-content:space-between;gap:10px"><h2 style="margin-bottom:0">${title}</h2><button class="pill" onclick="goTab('${tabName}')">abrir</button></div>${body}</div>`;
   app.innerHTML=`<div class="grid">
    <div class="stat"><small>Entrou</small><b class="pos">${fmt(t.entrou)}</b></div>
    <div class="stat"><small>Saiu</small><b class="neg">${fmt(t.saiu)}</b></div>
    <div class="stat"><small>Falta pagar</small><b>${fmt(t.aPagar)}</b></div>
    <div class="stat"><small>Sobra prevista</small><b class="${t.sobra>=0?'pos':'neg'}">${fmt(t.sobra)}</b></div></div>
-   <div class="card" style="margin-top:14px"><h2>Próximos vencimentos</h2>
-   ${prox.length?prox.map(b=>`<div class="item"><div class="info"><b>${esc(b.name)}</b><small>vence dia ${b.dueDay}</small></div><span class="val">${fmt(b.value)}</span></div>`).join(''):'<div class="empty">Nenhuma conta pendente neste mês 🎉</div>'}
-   </div>
-   <div class="card"><h2>🐷 Caixinha</h2><b>${fmt(state.savings.balance)}</b> guardados${state.savings.goal?` de ${fmt(state.savings.goal)}`:''}
-   ${state.savings.goal?`<div class="bar"><i style="width:${Math.min(100,state.savings.balance/state.savings.goal*100)}%"></i></div>`:''}</div>`;
+   <p style="color:var(--muted);font-size:14px;margin:14px 2px 10px">Tudo deste mês num lugar só 👇${pend?` Ainda falta pagar neste mês <b style="color:var(--brown)">${fmt(pend)}</b>.`:' Nada pendente neste mês 🎉'}</p>
+   ${sect('🧾 Contas do mês','contas',bs.length?bs.map(b=>`
+    <div class="item"><div class="info"><b>${esc(b.name)}</b><small>vence dia ${b.dueDay}${b.repeat?' • todo mês':''}</small></div>
+    <span class="val">${fmt(b.value)}</span>
+    <button class="pill ${b.paid?'done':''}" onclick="toggleBill('${b.id}')">${b.paid?'✓ Paga':'Paguei'}</button></div>`).join('')
+    :'<div class="empty">Nenhuma conta neste mês.</div>')}
+   ${sect('💳 Parcelas deste mês','parceladas',insts.length?insts.map(i=>`
+    <div class="item"><div class="info"><b>${esc(i.name)}</b><small>parcela ${i.parcel} de ${i.total} • faltam ${Math.max(0,i.total-i.paidCount)}</small></div>
+    <span class="val">${fmt(i.value)}</span>
+    ${i.paid?'<span class="pill done">✓ Paga</span>':`<button class="pill" onclick="payInst('${i.id}')">Paguei</button>`}</div>`).join('')
+    :'<div class="empty">Nenhuma parcela vence neste mês.</div>')}
+   ${sect('🛒 Dia a dia','diaadia',mov.length?mov.map(m=>`
+    <div class="item"><div class="info"><b>${esc(m.name)}</b><small>${m.date.split('-').reverse().join('/')}${m.category?' • '+esc(m.category):''}</small></div>
+    <span class="val ${m.type==='in'?'pos':'neg'}">${m.type==='in'?'+':'−'} ${fmt(m.value)}</span></div>`).join('')
+    :'<div class="empty">Nenhum gasto ou recebimento neste mês ainda.</div>')}
+   ${sect('🐷 Caixinha','caixinha',`<div class="item" style="border-bottom:0"><div class="info"><b>${fmt(state.savings.balance)} guardados</b><small>${state.savings.goal?'meta de '+fmt(state.savings.goal):'sem meta definida ainda'}</small>
+    ${state.savings.goal?`<div class="bar"><i style="width:${Math.min(100,state.savings.balance/state.savings.goal*100)}%"></i></div>`:''}</div></div>`)}`;
  }
  if(tab==='contas'){
   const bs=billsOfMonth().sort((a,b)=>a.dueDay-b.dueDay);
@@ -163,6 +183,7 @@ function render(){
    :'<div class="empty">Nenhum movimento na caixinha ainda.</div>'}</div>`;
  }
 }
+window.goTab=name=>{tab=name;render();window.scrollTo(0,0);};
 window.toggleBill=id=>{const b=state.bills.find(x=>x.id===id);b.paidMonths=b.paidMonths||{};
  const k=curKey();b.paidMonths[k]=!b.paidMonths[k];save();render();};
 window.payInst=id=>{const i=state.installments.find(x=>x.id===id);const d=instDue(i);if(d&&!d.paid)i.paidCount=Math.min(i.total,d.parcel);save();render();};
